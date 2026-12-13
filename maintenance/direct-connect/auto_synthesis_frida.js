@@ -70,6 +70,10 @@ function tradeShipLog(s) {
     channelLog('自动交易船', s);
 }
 
+function stashSortLog(s) {
+    channelLog('自动整理', s);
+}
+
 function tradeShipState(message, forceLog) {
     message = String(message || '等待自动交易船状态');
     g_lastTradeShipResult = message;
@@ -15213,10 +15217,10 @@ function runStashSortPages(item) {
             var sortPage = new NativeFunction(bridge.sortPage, 'void', ['int']);
             for (var page = 0; page < pages; page++) sortPage(page);
         }
-        g_stashSortLastResult = '[自动整理] 全部仓库整理完成。';
+        g_stashSortLastResult = '全部仓库整理完成。';
         item.resolve(JSON.stringify({status:'SUCCESS',mainThread:true,pid:Process.id}));
     } catch (error) {
-        g_stashSortLastResult = '[自动整理] 仓库整理失败：' + chineseError(error) + '。';
+        g_stashSortLastResult = '仓库整理失败：' + chineseError(error) + '。';
         item.resolve(JSON.stringify({status:'FAILED',error:chineseError(error),mainThread:true}));
     }
 }
@@ -15230,13 +15234,13 @@ function queueStashSortPages(done) {
     item.timeout = setTimeout(function () {
         var index = g_queue.indexOf(item);
         if (index >= 0) g_queue.splice(index, 1);
-        g_stashSortLastResult = '[自动整理] 仓库整理失败：执行超时（15 秒）。';
-        log(g_stashSortLastResult);
+        g_stashSortLastResult = '仓库整理失败：执行超时（15 秒）。';
+        stashSortLog(g_stashSortLastResult);
     }, 15000);
     item.resolve = function (value) {
         if (item.timeout) clearTimeout(item.timeout);
         item.timeout = null;
-        log(g_stashSortLastResult);
+        stashSortLog(g_stashSortLastResult);
         if (done) done(value);
     };
     g_queue.push(item);
