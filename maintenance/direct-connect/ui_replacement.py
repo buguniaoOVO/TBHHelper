@@ -392,6 +392,8 @@ def _build_ui(self):
     DEFAULT_CONFIG.update({
         'autoDepositAllItems': True,
         'autoDepositIntervalMinutes': 10,
+        'autoStashSort': False,
+        'autoStashSortIntervalMinutes': 10,
         'autoBoxCheckIntervalMinutes': 1,
         'boxScanIntervalMs': 60000,
         'boxOpenDelayMs': 1800,
@@ -2877,6 +2879,7 @@ def _build_ui(self):
     self.runtime_controls.append((self.main_switch, 'normal'))
     self.auto_open_boxes_var = tk.BooleanVar(value=bool(self.cfg.get('autoOpenBoxes', False)) if self.license_valid else False)
     self.auto_deposit_unsynthable_var = tk.BooleanVar(value=bool(self.cfg.get('autoDepositUnsynthable', False)) if self.license_valid else False)
+    self.auto_stash_sort_var = tk.BooleanVar(value=bool(self.cfg.get('autoStashSort', False)) if self.license_valid else False)
     self.auto_deposit_switch = ttk.Checkbutton(synthesis_body, text='启用定时存放背包物品', variable=self.auto_deposit_unsynthable_var, command=self.apply_runtime_config)
     self.auto_deposit_switch.grid(row=0, column=2, sticky='w', pady=3)
     self.runtime_controls.append((self.auto_deposit_switch, 'normal'))
@@ -2902,6 +2905,7 @@ def _build_ui(self):
     ttk.Label(rule_actions, text='每类物品按独立品级上限筛选。', style='PanelMuted.TLabel').pack(side='left', padx=10)
 
     self.auto_box_interval_var = tk.StringVar(value=str(self.cfg.get('autoBoxCheckIntervalMinutes', 1)))
+    self.auto_stash_sort_interval_var = tk.StringVar(value=str(self.cfg.get('autoStashSortIntervalMinutes', 10)))
 
     corrosion_box, corrosion_body = card(magic, '自动腐蚀设置', '按账号检测污染度与仓库占用；候选物品逐项核验类别、品级、保护清单和报价缓存。')
     corrosion_box.grid(row=3, column=0, sticky='ew', pady=(0, 12))
@@ -3156,6 +3160,19 @@ def _build_ui(self):
     self.auto_deposit_interval_spin.bind('<Return>', lambda _event: self.on_rule_changed())
     self.auto_deposit_interval_spin.bind('<FocusOut>', lambda _event: self.on_rule_changed())
     self.runtime_controls.append((self.auto_deposit_interval_spin, 'normal'))
+    self.auto_stash_sort_switch = ttk.Checkbutton(stash_body, text='自动整理仓库',
+        variable=self.auto_stash_sort_var, command=self.apply_runtime_config)
+    self.auto_stash_sort_switch.pack(anchor='w', pady=(3, 6))
+    self.runtime_controls.append((self.auto_stash_sort_switch, 'normal'))
+    stash_sort_interval_row = ttk.Frame(stash_body, style='Panel.TFrame')
+    stash_sort_interval_row.pack(anchor='w', fill='x', pady=(0, 8))
+    ttk.Label(stash_sort_interval_row, text='整理间隔（分钟）', style='PanelMuted.TLabel').pack(side='left', padx=(0, 7))
+    self.auto_stash_sort_interval_spin = ttk.Spinbox(stash_sort_interval_row, from_=1, to=1440, width=6,
+        textvariable=self.auto_stash_sort_interval_var, command=self.on_rule_changed)
+    self.auto_stash_sort_interval_spin.pack(side='left')
+    self.auto_stash_sort_interval_spin.bind('<Return>', lambda _event: self.on_rule_changed())
+    self.auto_stash_sort_interval_spin.bind('<FocusOut>', lambda _event: self.on_rule_changed())
+    self.runtime_controls.append((self.auto_stash_sort_interval_spin, 'normal'))
     self.auto_open_switch = ttk.Checkbutton(stash_body, text='定时自动开启宝箱',
         variable=self.auto_open_boxes_var, command=self.apply_runtime_config)
     self.auto_open_switch.pack(anchor='w', pady=(3, 5))
@@ -3644,6 +3661,9 @@ def _build_ui(self):
             'autoBoxCheckIntervalMinutes': read_minutes(self.auto_box_interval_var, 1),
             'boxScanIntervalMs': read_minutes(self.auto_box_interval_var, 1) * 60000,
             'boxOpenDelayMs': 1800,
+            'autoStashSort': self.auto_stash_sort_var.get() is True,
+            'autoStashSortIntervalMinutes': read_minutes(self.auto_stash_sort_interval_var, 10),
+            'autoStashSortIntervalMs': read_minutes(self.auto_stash_sort_interval_var, 10) * 60000,
             'autoTradeShipIntervalMinutes': read_minutes(self.auto_trade_ship_interval_var, 1),
             'autoTradeShipIntervalMs': read_minutes(self.auto_trade_ship_interval_var, 1) * 60000,
             'autoTradeShipPriceMode': {'价格区间': 'range', '最高价优先': 'highest'}.get(
@@ -3689,6 +3709,8 @@ def _build_ui(self):
         self.auto_update_check_var.set(self.cfg.get('autoUpdateCheck', True) is not False)
         self.auto_deposit_interval_var.set(str(self.cfg.get('autoDepositIntervalMinutes', 10)))
         self.auto_box_interval_var.set(str(self.cfg.get('autoBoxCheckIntervalMinutes', 1)))
+        self.auto_stash_sort_var.set(self.cfg.get('autoStashSort') is True)
+        self.auto_stash_sort_interval_var.set(str(self.cfg.get('autoStashSortIntervalMinutes', 10)))
         self.auto_trade_ship_interval_var.set(str(self.cfg.get('autoTradeShipIntervalMinutes', 1)))
         self.auto_trade_ship_price_mode_var.set('最高价优先' if self.cfg.get('autoTradeShipPriceMode') == 'highest' else '价格区间')
         self.auto_trade_ship_min_price_var.set(str(normalize_nonnegative_float(self.cfg.get('autoTradeShipMinPriceCny'), 1.0)))

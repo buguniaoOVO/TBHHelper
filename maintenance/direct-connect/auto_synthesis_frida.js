@@ -70,6 +70,10 @@ function tradeShipLog(s) {
     channelLog('自动交易船', s);
 }
 
+function stashSortLog(s) {
+    channelLog('自动整理', s);
+}
+
 function tradeShipState(message, forceLog) {
     message = String(message || '等待自动交易船状态');
     g_lastTradeShipResult = message;
@@ -128,6 +132,8 @@ var il2cpp = {
     domainGetAssemblies: api('il2cpp_domain_get_assemblies', 'pointer', ['pointer', 'pointer']),
     assemblyGetImage: api('il2cpp_assembly_get_image', 'pointer', ['pointer']),
     imageGetName: api('il2cpp_image_get_name', 'pointer', ['pointer']),
+    imageGetClassCount: api('il2cpp_image_get_class_count', 'int', ['pointer']),
+    imageGetClass: api('il2cpp_image_get_class', 'pointer', ['pointer', 'int']),
     classFromName: api('il2cpp_class_from_name', 'pointer', ['pointer', 'pointer', 'pointer']),
     classGetMethod: api('il2cpp_class_get_method_from_name', 'pointer', ['pointer', 'pointer', 'int']),
     classGetMethods: api('il2cpp_class_get_methods', 'pointer', ['pointer', 'pointer']),
@@ -2864,6 +2870,8 @@ function ensureUpdateHook() {
                     if (item.action === 'compatibilityRead') {
                         item.resolve(JSON.stringify({status:'SUCCESS', mainThread:true, pid:Process.id,
                             frameRate:readFridaFrameLimit(resolveFridaFrameLimitBridge())}));
+                    } else if (item.action === 'stashSortPages') {
+                        runStashSortPages(item);
                     } else if (item.action === 'failedExchangeRecovery') {
                         processFailedExchangeRecovery(item);
                     } else if (item.action === 'boxOpen') {
@@ -13665,6 +13673,7 @@ function startLoop(configJson) {
     var preserveBossWaiting = g_autoBossEnabled && cfg.autoBoss === true && g_bossState === 'waitingBox';
     clearTimer();
     clearBoxPumpTimer();
+    clearStashSortTimer();
     clearGameplayTimer();
     g_running = false;
     g_queue = [];
@@ -13758,6 +13767,10 @@ function startLoop(configJson) {
     g_synthesisPauseReason = '';
     g_autoDepositUnsynthable = cfg.autoDepositUnsynthable === true;
     g_autoDepositAllItems = cfg.autoDepositAllItems === true;
+    g_autoStashSort = cfg.autoStashSort === true;
+    g_stashSortIntervalMs = Math.max(60000, Math.min(86400000,
+        parseInt(cfg.autoStashSortIntervalMs, 10) || 600000));
+    g_stashSortLastRunAt = 0;
     g_depositBatchActive = false;
     g_depositCooldownMs = Math.max(60000, Math.min(86400000,
         parseInt(cfg.autoDepositCooldownMs, 10) || 300000));
@@ -13994,6 +14007,9 @@ function startLoop(configJson) {
     if (g_autoOpenBoxes) {
         scheduleBoxPump(Math.max(20, g_initialDelayMs % g_boxScanIntervalMs));
     }
+    if (g_autoStashSort) {
+        scheduleStashSortPump(0);
+    }
     if (gameplayEnabled()) {
         g_gameplayTimer = setTimeout(
             runGameplayPump,
@@ -14023,6 +14039,7 @@ function stopLoop() {
     g_boxSpaceRecoveryNotice = '';
     clearTimer();
     clearBoxPumpTimer();
+    clearStashSortTimer();
     if (!preserveBoxBatch) clearBoxResultTimer();
     disableAllGameplayFeatures();
     g_queue = [];
@@ -15145,6 +15162,109 @@ function corrosionThresholdAllows(rows) {
 }
 
 
+// The in-game 整理 button only sorts the warehouse page currently on screen.
+// Read the page count from Stash.laa() and sort every page through
+// Stash.lal(page) so every warehouse page is covered, on the game main thread.
+var g_autoStashSort = false;
+var g_stashSortIntervalMs = 600000;
+var g_stashSortTimer = null;
+var g_stashSortLastRunAt = 0;
+var g_stashSortLastResult = '';
+var g_stashSortBridge = null;
+
+function clearStashSortTimer() {
+    if (g_stashSortTimer) {
+        clearTimeout(g_stashSortTimer);
+        g_stashSortTimer = null;
+    }
+}
+
+function resolveStashSortBridge() {
+    if (g_stashSortBridge) return g_stashSortBridge;
+    var image = imageByName('Assembly-CSharp.dll');
+    if (!image || image.isNull()) throw new Error('未找到 Assembly-CSharp.dll');
+    var stashClass = ptr(0);
+    var classCount = il2cpp.imageGetClassCount(image);
+    for (var index = 0; index < classCount; index++) {
+        var candidate = il2cpp.imageGetClass(image, index);
+        if (candidate.isNull()) continue;
+        if (cstr(il2cpp.classGetName(candidate)) !== 'Stash') continue;
+        stashClass = candidate;
+        break;
+    }
+    if (stashClass.isNull()) throw new Error('未找到 Stash 类');
+    var pageCount = ptr(0), sortPage = ptr(0);
+    var iter = Memory.alloc(PTR);
+    iter.writePointer(ptr(0));
+    while (true) {
+        var method = il2cpp.classGetMethods(stashClass, iter);
+        if (!method || method.isNull()) break;
+        var methodName = cstr(il2cpp.methodGetName(method));
+        if (methodName === 'laa') pageCount = methodPtr(method);
+        else if (methodName === 'lal') sortPage = methodPtr(method);
+    }
+    if (pageCount.isNull() || sortPage.isNull()) throw new Error('未找到仓库分页整理方法');
+    g_stashSortBridge = { pageCount: pageCount, sortPage: sortPage };
+    return g_stashSortBridge;
+}
+
+function runStashSortPages(item) {
+    try {
+        var bridge = resolveStashSortBridge();
+        var pages = new NativeFunction(bridge.pageCount, 'int', [])();
+        // Page index is 0-based: the page shown first in the warehouse UI is index 0.
+        if (pages > 0) {
+            var sortPage = new NativeFunction(bridge.sortPage, 'void', ['int']);
+            for (var page = 0; page < pages; page++) sortPage(page);
+        }
+        g_stashSortLastResult = '全部仓库整理完成。';
+        item.resolve(JSON.stringify({status:'SUCCESS',mainThread:true,pid:Process.id}));
+    } catch (error) {
+        g_stashSortLastResult = '仓库整理失败：' + chineseError(error) + '。';
+        item.resolve(JSON.stringify({status:'FAILED',error:chineseError(error),mainThread:true}));
+    }
+}
+
+function queueStashSortPages(done) {
+    if (!ensureUpdateHook()) {
+        if (done) done(JSON.stringify({status:'FAILED',error:'游戏主线程入口不可用'}));
+        return;
+    }
+    var item = {action:'stashSortPages',at:Date.now()};
+    item.timeout = setTimeout(function () {
+        var index = g_queue.indexOf(item);
+        if (index >= 0) g_queue.splice(index, 1);
+        g_stashSortLastResult = '仓库整理失败：执行超时（15 秒）。';
+        stashSortLog(g_stashSortLastResult);
+    }, 15000);
+    item.resolve = function (value) {
+        if (item.timeout) clearTimeout(item.timeout);
+        item.timeout = null;
+        stashSortLog(g_stashSortLastResult);
+        if (done) done(value);
+    };
+    g_queue.push(item);
+}
+
+function scheduleStashSortPump(delayMs) {
+    clearStashSortTimer();
+    if (!g_running || !g_autoStashSort) return;
+    var intervalRemaining = g_stashSortLastRunAt > 0
+        ? Math.max(0, g_stashSortLastRunAt + g_stashSortIntervalMs - Date.now())
+        : 0;
+    var delay = Math.max(delayMs == null ? 0 : delayMs, intervalRemaining);
+    g_stashSortTimer = setTimeout(function () {
+        if (!g_running || !g_autoStashSort) return;
+        if (synthesisInventoryMutationActive()) {
+            scheduleStashSortPump(5000);
+            return;
+        }
+        g_stashSortLastRunAt = Date.now();
+        queueStashSortPages();
+        scheduleStashSortPump();
+    }, Math.max(20, delay | 0));
+}
+
 rpc.exports = {
     checkmainthread: function () {
         requireCurrentGameBuild();
@@ -15341,6 +15461,16 @@ rpc.exports = {
     getinventoryrows: function () {
         requireCurrentGameBuild();
         return fridaInventoryRowsSnapshot();
+    },
+    stashsortallpages: function () {
+        requireCurrentGameBuild();
+        // 自动合成 / 开箱正在改动背包时不要重排仓库，避免打断它们的槽位引用
+        if (synthesisInventoryMutationActive() || boxInventoryMutationActive()) {
+            return JSON.stringify({status:'SKIPPED',error:'自动合成或开箱进行中'});
+        }
+        return new Promise(function (resolve) {
+            queueStashSortPages(resolve);
+        });
     },
     getticketinventory: function () {
         requireCurrentGameBuild();
