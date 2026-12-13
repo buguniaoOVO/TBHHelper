@@ -392,6 +392,7 @@ def _build_ui(self):
     DEFAULT_CONFIG.update({
         'autoDepositAllItems': True,
         'autoDepositIntervalMinutes': 10,
+        'warehouseTradableOnly': True,
         'autoStashSort': False,
         'autoStashSortIntervalMinutes': 10,
         'autoBoxCheckIntervalMinutes': 1,
@@ -1667,6 +1668,11 @@ def _build_ui(self):
                 catalog = catalog_item_or_family(item_id)
                 # Static trade eligibility is independent of a temporary server restriction.
                 if catalog.get('tradable') is False or raw.get('tradable') is False:
+                    hidden_count += quantity
+                    continue
+                # 「仅可交易」开启时，按物品字典里是否有 Steam 市场名再过滤一次：
+                # 没有市场名的物品在报价链路里拿不到价格，也就不会被交易船选中。
+                if self.cfg.get('warehouseTradableOnly', True) and not market_names_for_item(str(item_id)):
                     hidden_count += quantity
                     continue
                 account_key=str(snapshot.get('account_key') or 'process:'+str(pid))
@@ -3239,7 +3245,7 @@ def _build_ui(self):
     inventory_body.columnconfigure(0, weight=1)
     warehouse_filters = ttk.Frame(inventory_body, style='Panel.TFrame')
     warehouse_filters.grid(row=0, column=0, sticky='ew', pady=(0, 7))
-    for column, weight in enumerate((2, 2, 1, 1, 1, 0, 0)):
+    for column, weight in enumerate((2, 2, 1, 1, 1, 0, 0, 0)):
         warehouse_filters.columnconfigure(column, weight=weight)
     self.warehouse_account_var = tk.StringVar(value='全部账号')
     self.warehouse_account_combo = ttk.Combobox(warehouse_filters, textvariable=self.warehouse_account_var, state='readonly', width=24, values=('全部账号',))
@@ -3269,6 +3275,17 @@ def _build_ui(self):
     self.warehouse_refresh_button.grid(row=0, column=5, padx=(0, 5))
     self.warehouse_price_button = ttk.Button(warehouse_filters, text='查询报价', style='Accent.TButton', command=request_warehouse_prices)
     self.warehouse_price_button.grid(row=0, column=6)
+
+    def on_warehouse_tradable_toggle():
+        self.cfg['warehouseTradableOnly'] = bool(self.warehouse_tradable_var.get())
+        save_config(self.cfg)
+        render_warehouse()
+
+    self.warehouse_tradable_var = tk.BooleanVar(value=bool(self.cfg.get('warehouseTradableOnly', True)))
+    self.warehouse_tradable_switch = ttk.Checkbutton(
+        warehouse_filters, text='仅可交易', variable=self.warehouse_tradable_var,
+        command=on_warehouse_tradable_toggle)
+    self.warehouse_tradable_switch.grid(row=0, column=7, padx=(6, 0))
     self.warehouse_status_var = tk.StringVar(value='连接游戏后读取仓库物品')
     ttk.Label(inventory_body, textvariable=self.warehouse_status_var, style='PanelMuted.TLabel').grid(row=1, column=0, sticky='ew', pady=(0, 6))
     self.warehouse_canvas = tk.Canvas(inventory_body, background='#FFFFFF', height=440,
